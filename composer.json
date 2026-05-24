@@ -1,0 +1,30 @@
+{
+    "name": "bdvvn/database",
+    "description": "Abstraction PDO multi-driver avec query builder",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.5",
+        "ext-pdo": "*"
+    },
+    "require-dev": {
+        "phpstan/phpstan":              "^2.1",
+        "phpstan/phpstan-strict-rules": "^2.0",
+        "friendsofphp/php-cs-fixer":    "^3.95",
+        "phpmd/phpmd":                  "3.x-dev"
+    },
+    "autoload": {
+        "psr-4": {
+            "Bdvvn\\Database\\": "src/"
+        }
+    },
+    "scripts": {
+        "stan":     "vendor/bin/phpstan analyse --memory-limit=512M",
+        "md":       "vendor/bin/phpmd analyze src --format=text --ruleset=phpmd.xml",
+        "cs:check": "vendor/bin/php-cs-fixer fix --dry-run --diff",
+        "cs:fix":   "vendor/bin/php-cs-fixer fix",
+        "qa":       ["@stan", "@md", "@cs:check"]
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true
+}
