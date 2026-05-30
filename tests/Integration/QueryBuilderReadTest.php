@@ -110,6 +110,30 @@ final class QueryBuilderReadTest extends DatabaseTestCase
         self::assertCount(3, $rows); // 150, 300, 200
     }
 
+    public function test_select_raw_with_bindings_is_parameterised(): void
+    {
+        // La valeur transite par un binding (?), jamais interpolée dans le SQL brut.
+        $row = $this->db->from('articles')
+            ->selectRaw('vues * ? AS pondere', [2])
+            ->where('id', '=', 1)
+            ->find();
+
+        self::assertIsArray($row);
+        self::assertSame(300, (int) $row['pondere']); // 150 * 2
+    }
+
+    public function test_order_by_raw_with_bindings_is_parameterised(): void
+    {
+        $rows = $this->db->from('articles')
+            ->whereNotNull('publie_le')
+            ->orderByRaw('ABS(vues - ?) ASC', [200])
+            ->limit(1)
+            ->findAll();
+
+        self::assertCount(1, $rows);
+        self::assertSame(200, (int) $rows[0]['vues']); // le plus proche de 200
+    }
+
     public function test_rejects_value_null_in_where(): void
     {
         $this->expectException(\InvalidArgumentException::class);

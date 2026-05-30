@@ -183,7 +183,8 @@ Contraintes (volontaires) :
 ```php
 ->select('id', 'titre')          // colonnes validées + quotées
 ->addSelect('auteurs.nom')       // ajoute aux colonnes déjà sélectionnées
-->selectRaw('COUNT(*) AS total') // expression brute (non quotée — voir Sécurité)
+->selectRaw('COUNT(*) AS total')          // expression brute (non quotée — voir Sécurité)
+->selectRaw('vues * ? AS pondere', [2])   // valeurs paramétrables via bindings
 ```
 
 Sans `select()`, la requête sélectionne `*`.
@@ -195,7 +196,7 @@ Sans `select()`, la requête sélectionne `*`.
 ->leftJoin('commentaires', 'commentaires.article_id', '=', 'articles.id')
 ->rightJoin(...)
 ->crossJoin('tags')
-->joinRaw('JOIN ... ON ...')     // jointure brute
+->joinRaw('JOIN ... ON ... AND x = ?', [1])  // jointure brute (valeurs paramétrables)
 ```
 
 Les opérateurs de jointure sont restreints aux comparaisons (`=`, `!=`, `<`, `>`, `<=`, `>=`) ; `LIKE` est refusé dans un `ON`.
@@ -228,7 +229,7 @@ Détails utiles :
 
 ```php
 ->groupBy('auteur_id')
-->groupByRaw('DATE(publie_le)')
+->groupByRaw('DATE(publie_le, ?)', ['start of month'])
 ->having('total', '>', 5)
 ->orHaving(...)
 ->havingRaw('COUNT(*) > ?', [5])
@@ -238,7 +239,7 @@ Détails utiles :
 
 ```php
 ->orderBy('publie_le', 'DESC')   // direction ∈ {ASC, DESC}, sinon exception
-->orderByRaw('RANDOM()')
+->orderByRaw('ABS(vues - ?) ASC', [200])   // valeurs paramétrables via bindings
 ->limit(10)                      // ≥ 0, sinon exception
 ->offset(20)                     // ≥ 0, sinon exception
 ```
@@ -284,6 +285,27 @@ $db->from('articles')->where('id', '=', $id)->update(['vues' => 1]);
 $db->from('articles')->where('id', '=', $id)->delete();
 ```
 
+## Transactions
+
+`Connection::transaction()` exécute un callback de façon atomique : **COMMIT** si tout réussit, **ROLLBACK automatique** si une exception est levée (elle est ensuite relancée). La méthode est *réentrante* (les appels imbriqués s'exécutent dans la transaction la plus externe, PDO ne gérant pas l'imbrication native).
+
+```php
+$db->transaction(function (Connection $db): void {
+    $db->from('comptes')->where('id', '=', 1)->update(['solde' => 90]);
+    $db->from('comptes')->where('id', '=', 2)->update(['solde' => 110]);
+    // Une exception ici annule les deux UPDATE.
+});
+```
+
+Le contrôle manuel reste disponible si besoin :
+
+```php
+$db->beginTransaction();
+$db->commit();    // ou
+$db->rollBack();
+$db->inTransaction(); // bool
+```
+
 ## Introspection
 
 Inspecter le SQL généré sans l'exécuter — pratique pour le debug et les tests :
@@ -306,7 +328,7 @@ La bibliothèque applique une **défense en profondeur** :
 3. **Opérateurs** → liste blanche fermée via l'enum [`SqlOperator`](src/Query/SqlOperator.php). Impossible d'injecter un opérateur arbitraire.
 4. **Types de binding** → `PdoExecutor` choisit `PARAM_NULL` / `PARAM_BOOL` / `PARAM_INT` / `PARAM_STR` selon la valeur.
 
-> ⚠️ **Les méthodes `*Raw` court-circuitent ces protections.** `selectRaw()`, `whereRaw()`, `joinRaw()`, etc. insèrent du SQL tel quel. N'y faites **jamais** transiter d'entrée utilisateur non assainie ; utilisez leurs bindings (`whereRaw('x > ?', [$n])`) pour les valeurs.
+> ⚠️ **Les méthodes `*Raw` court-circuitent la validation des identifiants.** `selectRaw()`, `whereRaw()`, `joinRaw()`, `groupByRaw()`, `havingRaw()`, `orderByRaw()` insèrent le fragment SQL tel quel. **Toutes** acceptent désormais un second argument `bindings` : faites **toujours** transiter les valeurs par des placeholders (`orderByRaw('ABS(x - ?)', [$n])`) plutôt que de les interpoler. N'injectez jamais d'identifiant (table/colonne) issu d'une entrée utilisateur dans le fragment lui-même.
 
 ---
 

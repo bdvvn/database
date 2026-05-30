@@ -64,6 +64,75 @@ final class Connection
     }
 
     // ------------------------------------------------------------------
+    // Transactions
+    // ------------------------------------------------------------------
+
+    /**
+     * Exécute le callback dans une transaction : COMMIT si tout se passe bien,
+     * ROLLBACK automatique si une exception est levée (puis l'exception est relancée).
+     *
+     * Réentrant : si une transaction est déjà ouverte (PDO ne gère pas
+     * l'imbrication native), le callback s'exécute dans la transaction courante et
+     * c'est l'appel le plus externe qui décide du COMMIT/ROLLBACK.
+     *
+     * @template T
+     *
+     * @param callable(self): T $callback
+     *
+     * @return T
+     */
+    public function transaction(callable $callback): mixed
+    {
+        if ($this->pdo->inTransaction()) {
+            return $callback($this);
+        }
+
+        $this->pdo->beginTransaction();
+
+        try {
+            $result = $callback($this);
+            $this->pdo->commit();
+
+            return $result;
+        } catch (\Throwable $e) {
+            $this->rollBackQuietly();
+
+            throw $e;
+        }
+    }
+
+    /**
+     * ROLLBACK défensif : ne fait rien si le callback a déjà clos la transaction
+     * (commit/rollback manuel), évitant un PDOException « no active transaction ».
+     */
+    private function rollBackQuietly(): void
+    {
+        if ($this->pdo->inTransaction()) {
+            $this->pdo->rollBack();
+        }
+    }
+
+    public function beginTransaction(): bool
+    {
+        return $this->pdo->beginTransaction();
+    }
+
+    public function commit(): bool
+    {
+        return $this->pdo->commit();
+    }
+
+    public function rollBack(): bool
+    {
+        return $this->pdo->rollBack();
+    }
+
+    public function inTransaction(): bool
+    {
+        return $this->pdo->inTransaction();
+    }
+
+    // ------------------------------------------------------------------
     // Fabriques statiques
     // ------------------------------------------------------------------
 
@@ -108,6 +177,8 @@ final class Connection
         string $password,
     ): self {
         self::assertPort($port);
+        self::assertDsnComponent($host, 'DB_HOST');
+        self::assertDsnComponent($dbname, 'DB_NAME');
 
         $dsn = "mysql:host=$host;port=$port;dbname=$dbname;charset=utf8mb4";
 
@@ -132,10 +203,15 @@ final class Connection
         string $password,
     ): self {
         self::assertPort($port);
+        self::assertDsnComponent($host, 'DB_HOST');
+        self::assertDsnComponent($dbname, 'DB_NAME');
 
         $dsn = "pgsql:host=$host;port=$port;dbname=$dbname";
 
-        return new self(new \PDO($dsn, $user, $password, self::baseOptions()));
+        $pdo = new \PDO($dsn, $user, $password, self::baseOptions());
+        $pdo->exec("SET NAMES 'UTF8'");
+
+        return new self($pdo);
     }
 
     public static function pgsql(
@@ -214,6 +290,22 @@ final class Connection
     {
         if ($port < 1 || $port > 65_535) {
             throw new \InvalidArgumentException('Le port DB doit être compris entre 1 et 65535.');
+        }
+    }
+
+    /**
+     * Empêche l'injection de paramètres dans le DSN PDO.
+     *
+     * Le DSN ("host=...;dbname=...;charset=...") sépare ses attributs par ";".
+     * Un hôte ou un nom de base contenant ";" (ou un caractère de contrôle / NUL)
+     * pourrait donc injecter ou écraser des attributs de connexion. Ces valeurs
+     * proviennent normalement de la configuration de déploiement, mais on les
+     * verrouille par principe de défense en profondeur (multi-tenant, etc.).
+     */
+    private static function assertDsnComponent(string $value, string $label): void
+    {
+        if (preg_match('/[;\x00-\x1f]/', $value) === 1) {
+            throw new \InvalidArgumentException($label . ' contient des caractères interdits dans un DSN (";" ou caractère de contrôle).');
         }
     }
 }

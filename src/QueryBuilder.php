@@ -54,9 +54,12 @@ final class QueryBuilder
         ));
     }
 
-    public function selectRaw(string $expression): static
+    /**
+     * @param array<mixed> $bindings
+     */
+    public function selectRaw(string $expression, array $bindings = []): static
     {
-        return $this->withState($this->state->withAddedSelects([$expression]));
+        return $this->withState($this->state->withAddedSelects([$expression], array_values($bindings)));
     }
 
     public function addSelect(string ...$columns): static
@@ -96,9 +99,12 @@ final class QueryBuilder
         ));
     }
 
-    public function joinRaw(string $sql): static
+    /**
+     * @param array<mixed> $bindings
+     */
+    public function joinRaw(string $sql, array $bindings = []): static
     {
-        return $this->withState($this->state->withAddedJoin($sql));
+        return $this->withState($this->state->withAddedJoin($sql, array_values($bindings)));
     }
 
     private function addJoin(
@@ -299,9 +305,12 @@ final class QueryBuilder
         ));
     }
 
-    public function groupByRaw(string $expression): static
+    /**
+     * @param array<mixed> $bindings
+     */
+    public function groupByRaw(string $expression, array $bindings = []): static
     {
-        return $this->withState($this->state->withAddedGroups([$expression]));
+        return $this->withState($this->state->withAddedGroups([$expression], array_values($bindings)));
     }
 
     public function having(string $column, string $operator, mixed $value): static
@@ -356,9 +365,12 @@ final class QueryBuilder
         ));
     }
 
-    public function orderByRaw(string $expression): static
+    /**
+     * @param array<mixed> $bindings
+     */
+    public function orderByRaw(string $expression, array $bindings = []): static
     {
-        return $this->withState($this->state->withAddedOrder($expression));
+        return $this->withState($this->state->withAddedOrder($expression, array_values($bindings)));
     }
 
     public function limit(int $limit): static

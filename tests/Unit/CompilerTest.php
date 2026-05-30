@@ -47,6 +47,36 @@ final class CompilerTest extends TestCase
         self::assertSame([1, 100], $query->bindings);
     }
 
+    public function test_compile_select_collects_raw_bindings_in_clause_order(): void
+    {
+        // selectRaw → join → where → groupBy → having → orderBy : l'ordre des
+        // bindings doit suivre exactement l'ordre des clauses dans le SQL.
+        $state = (new QueryState('articles'))
+            ->withAddedSelects(['(vues * ?) AS pondere'], [2])
+            ->withAddedJoin('JOIN auteurs ON auteurs.id = articles.auteur_id AND auteurs.actif = ?', [1])
+            ->withAddedWhere('AND', '`publie` = ?', [true])
+            ->withAddedGroups(['DATE(publie_le, ?)'], ['start of month'])
+            ->withAddedHaving('AND', 'COUNT(*) > ?', [3])
+            ->withAddedOrder('vues * ? DESC', [10]);
+
+        $query = $this->compiler->compileSelect($state);
+
+        self::assertSame([2, 1, true, 'start of month', 3, 10], $query->bindings);
+    }
+
+    public function test_compile_count_simple_keeps_only_join_and_where_bindings(): void
+    {
+        // Les colonnes (et leurs bindings selectRaw) disparaissent derrière COUNT(*) :
+        // ne restent que les bindings réellement présents dans le SQL.
+        $state = (new QueryState('articles'))
+            ->withAddedSelects(['(vues * ?) AS pondere'], [99])
+            ->withAddedWhere('AND', '`publie` = ?', [true]);
+
+        $query = $this->compiler->compileCount($state);
+
+        self::assertSame([true], $query->bindings);
+    }
+
     public function test_compile_select_force_limit(): void
     {
         $query = $this->compiler->compileSelect(new QueryState('articles'), forceLimit: 1);

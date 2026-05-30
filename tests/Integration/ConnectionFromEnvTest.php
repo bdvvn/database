@@ -64,6 +64,21 @@ final class ConnectionFromEnvTest extends TestCase
         Connection::fromEnv(new Env());
     }
 
+    public function test_mysql_rejects_dsn_injection_in_dbname(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        // Tentative d'injection d'un attribut DSN supplémentaire via le nom de base.
+        Connection::mysql('127.0.0.1', 3306, 'app;charset=latin1', 'user', 'secret');
+    }
+
+    public function test_mysql_rejects_dsn_injection_in_host(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        Connection::mysql("127.0.0.1;dbname=evil", 3306, 'app', 'user', 'secret');
+    }
+
     public function test_from_env_requires_database_name_for_sqlite_default(): void
     {
         // Driver sqlite sans chemin → ':memory:' par défaut, donc connexion valide.

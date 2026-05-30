@@ -41,6 +41,22 @@ final class IdentifierValidatorTest extends TestCase
         yield 'leading digit' => ['1col'];
         yield 'star'         => ['*'];
         yield 'trailing dot' => ['articles.'];
+        yield 'oversized segment'           => [str_repeat('a', 65)];
+        yield 'oversized qualified segment' => ['articles.' . str_repeat('a', 65)];
+    }
+
+    public function test_assert_simple_rejects_oversized_name(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        $this->validator->assertSimple(str_repeat('a', 65));
+    }
+
+    public function test_assert_qualified_accepts_max_length_segment(): void
+    {
+        $this->validator->assertQualified(str_repeat('a', 64));
+
+        $this->expectNotToPerformAssertions();
     }
 
     #[DataProvider('validQualifiedProvider')]

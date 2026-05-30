@@ -41,7 +41,7 @@ final readonly class Compiler
                 . $this->buildJoins($state)
                 . $this->buildWheres($state);
 
-            return new CompiledQuery($sql, $state->selectBindings());
+            return new CompiledQuery($sql, $state->filteringBindings());
         }
 
         $inner = 'SELECT 1 FROM ' . $this->fromClause($state)
@@ -52,7 +52,7 @@ final readonly class Compiler
 
         return new CompiledQuery(
             'SELECT COUNT(*) FROM (' . $inner . ') AS _count_sub',
-            $state->selectBindings(),
+            $state->groupedBindings(),
         );
     }
 
@@ -65,7 +65,7 @@ final readonly class Compiler
             . $this->buildHavings($state)
             . $this->adapter->limitOffset(1, $state->offset);
 
-        return new CompiledQuery($sql, $state->selectBindings());
+        return new CompiledQuery($sql, $state->groupedBindings());
     }
 
     /**
