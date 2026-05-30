@@ -55,6 +55,8 @@ composer require bdvvn/database
 
 Autoload PSR-4 : namespace `Bdvvn\Database\` mappé sur `src/`.
 
+> ℹ️ **Note de distribution.** En l'état, `composer.json` dépend de `bdvvn/env` en `dev-main` via un *repository* local de type `path` (`../env`), avec `minimum-stability: dev`. Cette configuration fonctionne en monorepo mais **n'est pas installable telle quelle par un tiers depuis Packagist**. Avant toute publication : taguer une version stable de `bdvvn/env`, remplacer la contrainte par une version sémantique (`^1.0`) et retirer le bloc `repositories` `path`. De même, `phpmd/phpmd` est épinglé en `3.x-dev` (branche de développement) : à figer sur une version stable une fois disponible.
+
 ---
 
 ## Démarrage rapide
@@ -329,6 +331,10 @@ La bibliothèque applique une **défense en profondeur** :
 4. **Types de binding** → `PdoExecutor` choisit `PARAM_NULL` / `PARAM_BOOL` / `PARAM_INT` / `PARAM_STR` selon la valeur.
 
 > ⚠️ **Les méthodes `*Raw` court-circuitent la validation des identifiants.** `selectRaw()`, `whereRaw()`, `joinRaw()`, `groupByRaw()`, `havingRaw()`, `orderByRaw()` insèrent le fragment SQL tel quel. Elles refusent les fragments vides et les octets NUL, mais ne tentent pas d'analyser le SQL. **Toutes** acceptent un second argument `bindings` : faites **toujours** transiter les valeurs par des placeholders (`orderByRaw('ABS(x - ?)', [$n])`) plutôt que de les interpoler. N'injectez jamais d'identifiant (table/colonne) issu d'une entrée utilisateur dans le fragment lui-même.
+
+5. **Mode d'erreur PDO** → le constructeur de `Connection` force `PDO::ERRMODE_EXCEPTION`, y compris sur un `PDO` injecté manuellement. Une requête fautive lève donc toujours une exception plutôt que d'échouer silencieusement.
+
+> ⚠️ **N'exposez jamais une `PDOException` brute à l'utilisateur final.** Son message — et sa stack trace — peuvent contenir la requête SQL, des noms de tables/colonnes, voire des bribes de configuration. En production, rattrapez ces exceptions à la frontière applicative, journalisez-les côté serveur, et ne renvoyez qu'un message générique. La librairie laisse remonter l'exception telle quelle : c'est à l'application appelante de décider de la politique de journalisation/affichage.
 
 ---
 

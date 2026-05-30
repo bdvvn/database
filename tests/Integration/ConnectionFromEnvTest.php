@@ -102,6 +102,22 @@ final class ConnectionFromEnvTest extends TestCase
         Connection::mysql("127.0.0.1;dbname=evil", 3306, 'app', 'user', 'secret');
     }
 
+    public function test_constructor_forces_exception_error_mode_on_injected_pdo(): void
+    {
+        // Un PDO injecté en mode silencieux masquerait les erreurs SQL (prepare/execute
+        // renverraient false, fetch* rendraient null/0). Le constructeur doit verrouiller
+        // ERRMODE_EXCEPTION pour préserver l'invariant de remontée d'erreurs du module.
+        $pdo = new \PDO('sqlite::memory:');
+        $pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_SILENT);
+
+        $connection = new Connection($pdo);
+
+        self::assertSame(
+            \PDO::ERRMODE_EXCEPTION,
+            $connection->pdo()->getAttribute(\PDO::ATTR_ERRMODE),
+        );
+    }
+
     public function test_from_env_requires_database_name_for_sqlite_default(): void
     {
         // Driver sqlite sans chemin → ':memory:' par défaut, donc connexion valide.

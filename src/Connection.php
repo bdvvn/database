@@ -37,6 +37,12 @@ final class Connection
         ?Compiler $compiler = null,
         ?IdentifierValidator $validator = null,
     ) {
+        // Invariant de sécurité : tout le module suppose que PDO signale ses erreurs
+        // par exception (sinon prepare/execute peuvent renvoyer false silencieusement,
+        // et fetch* rendraient null/0 en masquant l'échec). Les fabriques statiques le
+        // règlent déjà ; on le verrouille aussi pour un PDO injecté via ce constructeur.
+        $pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+
         $this->adapter = $adapter ?? PdoAdapterFactory::fromPdo($pdo);
         $this->executor = $executor ?? new PdoExecutor($pdo);
         $this->compiler = $compiler ?? new Compiler($this->adapter);
