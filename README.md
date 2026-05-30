@@ -138,8 +138,8 @@ $env = (new Env())->load(__DIR__ . '/.env');
 $db = Connection::fromEnv($env);
 ```
 
-> `DB_PORT` est lu via `Env::int()` : une valeur non entière retombe sur le port par défaut du
-> driver, et la plage `1–65535` est ensuite vérifiée par les fabriques.
+> `DB_PORT` est optionnel, mais strict : absent ou vide, il retombe sur le port par défaut du
+> driver ; s'il est présent, il doit être entier puis compris dans la plage `1–65535`.
 
 ### Constructeur
 
@@ -328,7 +328,7 @@ La bibliothèque applique une **défense en profondeur** :
 3. **Opérateurs** → liste blanche fermée via l'enum [`SqlOperator`](src/Query/SqlOperator.php). Impossible d'injecter un opérateur arbitraire.
 4. **Types de binding** → `PdoExecutor` choisit `PARAM_NULL` / `PARAM_BOOL` / `PARAM_INT` / `PARAM_STR` selon la valeur.
 
-> ⚠️ **Les méthodes `*Raw` court-circuitent la validation des identifiants.** `selectRaw()`, `whereRaw()`, `joinRaw()`, `groupByRaw()`, `havingRaw()`, `orderByRaw()` insèrent le fragment SQL tel quel. **Toutes** acceptent désormais un second argument `bindings` : faites **toujours** transiter les valeurs par des placeholders (`orderByRaw('ABS(x - ?)', [$n])`) plutôt que de les interpoler. N'injectez jamais d'identifiant (table/colonne) issu d'une entrée utilisateur dans le fragment lui-même.
+> ⚠️ **Les méthodes `*Raw` court-circuitent la validation des identifiants.** `selectRaw()`, `whereRaw()`, `joinRaw()`, `groupByRaw()`, `havingRaw()`, `orderByRaw()` insèrent le fragment SQL tel quel. Elles refusent les fragments vides et les octets NUL, mais ne tentent pas d'analyser le SQL. **Toutes** acceptent un second argument `bindings` : faites **toujours** transiter les valeurs par des placeholders (`orderByRaw('ABS(x - ?)', [$n])`) plutôt que de les interpoler. N'injectez jamais d'identifiant (table/colonne) issu d'une entrée utilisateur dans le fragment lui-même.
 
 ---
 

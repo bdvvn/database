@@ -153,14 +153,14 @@ final class Connection
             'sqlite' => self::sqlite(self::sqlitePath($env)),
             'pgsql', 'postgres', 'postgresql' => self::postgresql(
                 $env->string('DB_HOST', '127.0.0.1'),
-                $env->int('DB_PORT', 5432),
+                self::databasePort($env, 5432),
                 self::databaseName($env),
                 $env->string('DB_USER'),
                 $env->string('DB_PASSWORD'),
             ),
             'mysql', 'mariadb' => self::mysql(
                 $env->string('DB_HOST', '127.0.0.1'),
-                $env->int('DB_PORT', 3306),
+                self::databasePort($env, 3306),
                 self::databaseName($env),
                 $env->string('DB_USER'),
                 $env->string('DB_PASSWORD'),
@@ -269,6 +269,16 @@ final class Connection
         }
 
         throw new \InvalidArgumentException('DB_NAME ou DB_DATABASE doit être défini.');
+    }
+
+    private static function databasePort(Env $env, int $default): int
+    {
+        $raw = $env->get('DB_PORT');
+        if ($raw === null || $raw === '') {
+            return $default;
+        }
+
+        return $env->requireInt('DB_PORT');
     }
 
     private static function sqlitePath(Env $env): string

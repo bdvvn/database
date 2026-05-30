@@ -6,7 +6,7 @@
     "require": {
         "php": "^8.5",
         "ext-pdo": "*",
-        "bdvvn/env": "*"
+        "bdvvn/env": "dev-main"
     },
     "repositories": [
         {

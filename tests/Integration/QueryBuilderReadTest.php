@@ -4,11 +4,45 @@ declare(strict_types=1);
 
 namespace Bdvvn\Database\Tests\Integration;
 
+use Bdvvn\Database\Connection;
 use PHPUnit\Framework\Attributes\CoversNothing;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 #[CoversNothing]
 final class QueryBuilderReadTest extends DatabaseTestCase
 {
+    /**
+     * @return iterable<string, array{callable(Connection): mixed}>
+     */
+    public static function rawMethodProvider(): iterable
+    {
+        yield 'selectRaw' => [static fn (Connection $db): mixed => $db->from('articles')->selectRaw(' ')];
+        yield 'joinRaw' => [static fn (Connection $db): mixed => $db->from('articles')->joinRaw(' ')];
+        yield 'whereRaw' => [static fn (Connection $db): mixed => $db->from('articles')->whereRaw(' ')];
+        yield 'orWhereRaw' => [static fn (Connection $db): mixed => $db->from('articles')->orWhereRaw(' ')];
+        yield 'groupByRaw' => [static fn (Connection $db): mixed => $db->from('articles')->groupByRaw(' ')];
+        yield 'havingRaw' => [static fn (Connection $db): mixed => $db->from('articles')->havingRaw(' ')];
+        yield 'orderByRaw' => [static fn (Connection $db): mixed => $db->from('articles')->orderByRaw(' ')];
+    }
+
+    /**
+     * @param callable(Connection): mixed $call
+     */
+    #[DataProvider('rawMethodProvider')]
+    public function test_raw_methods_reject_empty_fragments(callable $call): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        $call($this->db);
+    }
+
+    public function test_raw_methods_reject_null_bytes(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        $this->db->from('articles')->whereRaw("id = ?\0", [1]);
+    }
+
     public function test_find_returns_first_matching_row(): void
     {
         $row = $this->db->from('articles')->where('slug', '=', 'solid')->find();

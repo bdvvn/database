@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "79d74ee69002c5faf69a361405c25f06",
+    "content-hash": "62ba8d18f192f2d4c615a019676449cc",
     "packages": [
         {
             "name": "bdvvn/env",
@@ -5006,6 +5006,7 @@
     "aliases": [],
     "minimum-stability": "dev",
     "stability-flags": {
+        "bdvvn/env": 20,
         "phpmd/phpmd": 20
     },
     "prefer-stable": true,

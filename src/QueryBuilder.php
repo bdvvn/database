@@ -59,6 +59,8 @@ final class QueryBuilder
      */
     public function selectRaw(string $expression, array $bindings = []): static
     {
+        self::assertRawFragment($expression, 'selectRaw');
+
         return $this->withState($this->state->withAddedSelects([$expression], array_values($bindings)));
     }
 
@@ -104,6 +106,8 @@ final class QueryBuilder
      */
     public function joinRaw(string $sql, array $bindings = []): static
     {
+        self::assertRawFragment($sql, 'joinRaw');
+
         return $this->withState($this->state->withAddedJoin($sql, array_values($bindings)));
     }
 
@@ -221,6 +225,8 @@ final class QueryBuilder
      */
     public function whereRaw(string $sql, array $bindings = []): static
     {
+        self::assertRawFragment($sql, 'whereRaw');
+
         return $this->withState($this->state->withAddedWhere('AND', $sql, array_values($bindings)));
     }
 
@@ -229,6 +235,8 @@ final class QueryBuilder
      */
     public function orWhereRaw(string $sql, array $bindings = []): static
     {
+        self::assertRawFragment($sql, 'orWhereRaw');
+
         return $this->withState($this->state->withAddedWhere('OR', $sql, array_values($bindings)));
     }
 
@@ -310,6 +318,8 @@ final class QueryBuilder
      */
     public function groupByRaw(string $expression, array $bindings = []): static
     {
+        self::assertRawFragment($expression, 'groupByRaw');
+
         return $this->withState($this->state->withAddedGroups([$expression], array_values($bindings)));
     }
 
@@ -328,6 +338,8 @@ final class QueryBuilder
      */
     public function havingRaw(string $sql, array $bindings = []): static
     {
+        self::assertRawFragment($sql, 'havingRaw');
+
         return $this->withState($this->state->withAddedHaving('AND', $sql, array_values($bindings)));
     }
 
@@ -370,6 +382,8 @@ final class QueryBuilder
      */
     public function orderByRaw(string $expression, array $bindings = []): static
     {
+        self::assertRawFragment($expression, 'orderByRaw');
+
         return $this->withState($this->state->withAddedOrder($expression, array_values($bindings)));
     }
 
@@ -502,6 +516,10 @@ final class QueryBuilder
 
     public function lastInsertId(?string $sequence = null): ?string
     {
+        if ($sequence !== null) {
+            $this->validator->assertQualified($sequence);
+        }
+
         return $this->executor->lastInsertId($sequence);
     }
 
@@ -545,6 +563,17 @@ final class QueryBuilder
         }
 
         throw new \LogicException($method . '() ne supporte pas JOIN, GROUP BY, HAVING, ORDER BY, LIMIT ni OFFSET.');
+    }
+
+    private static function assertRawFragment(string $fragment, string $method): void
+    {
+        if (trim($fragment) === '') {
+            throw new \InvalidArgumentException($method . '() exige un fragment SQL non vide.');
+        }
+
+        if (str_contains($fragment, "\0")) {
+            throw new \InvalidArgumentException($method . '() refuse les octets NUL dans un fragment SQL brut.');
+        }
     }
 
     private function quoteQualified(string $name): string

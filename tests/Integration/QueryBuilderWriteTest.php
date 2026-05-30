@@ -17,6 +17,13 @@ final class QueryBuilderWriteTest extends DatabaseTestCase
         self::assertSame('4', $this->db->from('auteurs')->lastInsertId());
     }
 
+    public function test_last_insert_id_rejects_invalid_sequence_name(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        $this->db->from('auteurs')->lastInsertId('auteurs_id_seq;DROP');
+    }
+
     public function test_insert_rejects_empty_data(): void
     {
         $this->expectException(\InvalidArgumentException::class);

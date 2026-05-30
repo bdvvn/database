@@ -6,6 +6,7 @@ namespace Bdvvn\Database\Tests\Integration;
 
 use Bdvvn\Database\Connection;
 use Bdvvn\Env\Env;
+use Bdvvn\Env\InvalidVariableException;
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\TestCase;
 
@@ -58,6 +59,28 @@ final class ConnectionFromEnvTest extends TestCase
     public function test_from_env_rejects_unsupported_driver(): void
     {
         $_ENV['DB_DRIVER'] = 'oracle';
+
+        $this->expectException(\InvalidArgumentException::class);
+
+        Connection::fromEnv(new Env());
+    }
+
+    public function test_from_env_rejects_invalid_port_before_connecting(): void
+    {
+        $_ENV['DB_DRIVER'] = 'mysql';
+        $_ENV['DB_PORT'] = 'abc';
+        $_ENV['DB_NAME'] = 'app';
+
+        $this->expectException(InvalidVariableException::class);
+
+        Connection::fromEnv(new Env());
+    }
+
+    public function test_from_env_rejects_out_of_range_port_before_connecting(): void
+    {
+        $_ENV['DB_DRIVER'] = 'mysql';
+        $_ENV['DB_PORT'] = '70000';
+        $_ENV['DB_NAME'] = 'app';
 
         $this->expectException(\InvalidArgumentException::class);
 
