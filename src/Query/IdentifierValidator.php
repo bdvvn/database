@@ -1,0 +1,38 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Bdvvn\Database\Query;
+
+/**
+ * Valide les identifiants SQL fournis par l'appelant.
+ *
+ * Sans cette barrière, n'importe quel `select($_GET['col'])` deviendrait une
+ * injection : les identifiants ne peuvent pas être bindés en paramètres PDO.
+ */
+final class IdentifierValidator
+{
+    private const string QUALIFIED_RE = '/^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*$/D';
+
+    private const string SIMPLE_RE = '/^[a-zA-Z_][a-zA-Z0-9_]*$/D';
+
+    /**
+     * Accepte un identifiant éventuellement qualifié (ex. `users.id`, `schema.users.id`).
+     */
+    public function assertQualified(string $name): void
+    {
+        if (preg_match(self::QUALIFIED_RE, $name) !== 1) {
+            throw new \InvalidArgumentException('Nom de colonne/table invalide : ' . substr($name, 0, 64));
+        }
+    }
+
+    /**
+     * Refuse les identifiants qualifiés (ex. cas des colonnes d'un INSERT).
+     */
+    public function assertSimple(int|string $name): void
+    {
+        if (!is_string($name) || preg_match(self::SIMPLE_RE, $name) !== 1) {
+            throw new \InvalidArgumentException('Nom de colonne invalide (non qualifié attendu) : ' . substr((string) $name, 0, 64));
+        }
+    }
+}

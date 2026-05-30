@@ -4,103 +4,72 @@ declare(strict_types=1);
 
 namespace Bdvvn\Database;
 
-use Bdvvn\Database\Adapter\PdoAdapterFactory;
-use Bdvvn\Database\Adapter\SqlAdapter;
+use Bdvvn\Database\Execution\Executor;
+use Bdvvn\Database\Query\Compiler;
+use Bdvvn\Database\Query\IdentifierValidator;
+use Bdvvn\Database\Query\QueryState;
+use Bdvvn\Database\Query\SqlOperator;
 
+/**
+ * Façade fluide et immuable pour construire et exécuter des requêtes SQL.
+ *
+ * Responsabilités conservées ici :
+ *  - validation des identifiants et opérateurs (déléguée à {@see IdentifierValidator} / {@see SqlOperator}) ;
+ *  - construction incrémentale d'un {@see QueryState} via le pattern clone-on-modify ;
+ *  - orchestration : appel au {@see Compiler} puis à l'{@see Executor}.
+ *
+ * Construit normalement via {@see Connection::table()} ; le constructeur reste public
+ * pour autoriser l'injection de doubles en test.
+ */
 final class QueryBuilder
 {
-    private const array WHERE_OPERATORS = ['=', '!=', '<>', '<', '>', '<=', '>=', 'LIKE', 'NOT LIKE'];
-
-    private const array JOIN_OPERATORS = ['=', '!=', '<>', '<', '>', '<=', '>='];
-
-    /**
-     * @var list<string>
-     */
-    private array $selects = [];
-
-    /**
-     * @var list<string>
-     */
-    private array $joins = [];
-
-    /**
-     * @var list<array{boolean: string, sql: string}>
-     */
-    private array $wheres = [];
-
-    /**
-     * @var list<mixed>
-     */
-    private array $whereBindings = [];
-
-    /**
-     * @var list<string>
-     */
-    private array $groups = [];
-
-    /**
-     * @var list<array{boolean: string, sql: string}>
-     */
-    private array $havings = [];
-
-    /**
-     * @var list<mixed>
-     */
-    private array $havingBindings = [];
-
-    /**
-     * @var list<string>
-     */
-    private array $orders = [];
-
-    private ?int $limit = null;
-    private ?int $offset = null;
-
-    private readonly SqlAdapter $adapter;
+    private QueryState $state;
 
     public function __construct(
-        private readonly \PDO $pdo,
-        private readonly string $table,
-        ?SqlAdapter $adapter = null,
+        private readonly Executor $executor,
+        private readonly Compiler $compiler,
+        private readonly IdentifierValidator $validator,
+        string $table,
     ) {
-        $this->assertIdentifier($table);
-        $this->adapter = $adapter ?? PdoAdapterFactory::fromPdo($pdo);
+        $this->validator->assertQualified($table);
+
+        $this->state = new QueryState($table);
     }
+
+    // ------------------------------------------------------------------
+    // SELECT
+    // ------------------------------------------------------------------
 
     public function select(string ...$columns): static
     {
         foreach ($columns as $col) {
-            $this->assertIdentifier($col);
+            $this->validator->assertQualified($col);
         }
 
-        $clone = clone $this;
-
-        $clone->selects = array_values(array_map($this->quoteIdentifier(...), $columns));
-
-        return $clone;
+        return $this->withState($this->state->withSelects(
+            array_values(array_map($this->quoteQualified(...), $columns)),
+        ));
     }
 
     public function selectRaw(string $expression): static
     {
-        $clone = clone $this;
-        $clone->selects[] = $expression;
-
-        return $clone;
+        return $this->withState($this->state->withAddedSelects([$expression]));
     }
 
     public function addSelect(string ...$columns): static
     {
         foreach ($columns as $col) {
-            $this->assertIdentifier($col);
+            $this->validator->assertQualified($col);
         }
 
-        $clone = clone $this;
-        foreach ($columns as $col) {
-            $clone->selects[] = $this->quoteIdentifier($col);
-        }
-
-        return $clone;
+        return $this->withState($this->state->withAddedSelects(
+            array_values(array_map($this->quoteQualified(...), $columns)),
+        ));
     }
+
+    // ------------------------------------------------------------------
+    // JOIN
+    // ------------------------------------------------------------------
 
     public function join(string $table, string $first, string $operator, string $second): static
     {
@@ -119,20 +88,16 @@ final class QueryBuilder
 
     public function crossJoin(string $table): static
     {
-        $this->assertIdentifier($table);
+        $this->validator->assertQualified($table);
 
-        $clone = clone $this;
-        $clone->joins[] = 'CROSS JOIN ' . $this->quoteIdentifier($table);
-
-        return $clone;
+        return $this->withState($this->state->withAddedJoin(
+            'CROSS JOIN ' . $this->quoteQualified($table),
+        ));
     }
 
     public function joinRaw(string $sql): static
     {
-        $clone = clone $this;
-        $clone->joins[] = $sql;
-
-        return $clone;
+        return $this->withState($this->state->withAddedJoin($sql));
     }
 
     private function addJoin(
@@ -142,28 +107,25 @@ final class QueryBuilder
         string $operator,
         string $second,
     ): static {
-        $this->assertIdentifier($table);
-        $this->assertIdentifier($first);
-        $this->assertIdentifier($second);
+        $this->validator->assertQualified($table);
+        $this->validator->assertQualified($first);
+        $this->validator->assertQualified($second);
 
-        $operator = strtoupper($operator);
-        if (!in_array($operator, self::JOIN_OPERATORS, true)) {
-            throw new \InvalidArgumentException('Opérateur de jointure non autorisé : ' . substr($operator, 0, 32));
-        }
-
-        $clone = clone $this;
-
-        $clone->joins[] = sprintf(
+        $sql = sprintf(
             '%s JOIN %s ON %s %s %s',
             $type,
-            $this->quoteIdentifier($table),
-            $this->quoteIdentifier($first),
-            $operator,
-            $this->quoteIdentifier($second),
+            $this->quoteQualified($table),
+            $this->quoteQualified($first),
+            SqlOperator::forJoin($operator)->value,
+            $this->quoteQualified($second),
         );
 
-        return $clone;
+        return $this->withState($this->state->withAddedJoin($sql));
     }
+
+    // ------------------------------------------------------------------
+    // WHERE
+    // ------------------------------------------------------------------
 
     public function where(string $column, string $operator, mixed $value): static
     {
@@ -252,7 +214,7 @@ final class QueryBuilder
      */
     public function whereRaw(string $sql, array $bindings = []): static
     {
-        return $this->addWhereRaw('AND', $sql, $bindings);
+        return $this->withState($this->state->withAddedWhere('AND', $sql, array_values($bindings)));
     }
 
     /**
@@ -260,37 +222,33 @@ final class QueryBuilder
      */
     public function orWhereRaw(string $sql, array $bindings = []): static
     {
-        return $this->addWhereRaw('OR', $sql, $bindings);
+        return $this->withState($this->state->withAddedWhere('OR', $sql, array_values($bindings)));
     }
 
     private function addWhere(string $boolean, string $column, string $operator, mixed $value): static
     {
-        $this->assertIdentifier($column);
-        $operator = strtoupper($operator);
-
-        if (!in_array($operator, self::WHERE_OPERATORS, true)) {
-            throw new \InvalidArgumentException('Opérateur SQL non autorisé : ' . substr($operator, 0, 32));
-        }
+        $this->validator->assertQualified($column);
+        $op = SqlOperator::forWhere($operator);
 
         if ($value === null) {
-            throw new \InvalidArgumentException("where('$column', '$operator', null) ne correspond jamais en SQL — utiliser whereNull()/whereNotNull().");
+            throw new \InvalidArgumentException("where('$column', '$op->value', null) ne correspond jamais en SQL — utiliser whereNull()/whereNotNull().");
         }
 
-        $clone = clone $this;
-        $clone->wheres[] = ['boolean' => $boolean, 'sql' => $this->quoteIdentifier($column) . ' ' . $operator . ' ?'];
-        $clone->whereBindings[] = $value;
-
-        return $clone;
+        return $this->withState($this->state->withAddedWhere(
+            $boolean,
+            $this->quoteQualified($column) . ' ' . $op->value . ' ?',
+            [$value],
+        ));
     }
 
     private function addWhereNull(string $boolean, string $column, string $nullOp): static
     {
-        $this->assertIdentifier($column);
+        $this->validator->assertQualified($column);
 
-        $clone = clone $this;
-        $clone->wheres[] = ['boolean' => $boolean, 'sql' => $this->quoteIdentifier($column) . ' ' . $nullOp];
-
-        return $clone;
+        return $this->withState($this->state->withAddedWhere(
+            $boolean,
+            $this->quoteQualified($column) . ' ' . $nullOp,
+        ));
     }
 
     /**
@@ -298,69 +256,53 @@ final class QueryBuilder
      */
     private function addWhereIn(string $boolean, string $column, array $values, string $inOp): static
     {
-        $this->assertIdentifier($column);
+        $this->validator->assertQualified($column);
 
         if ($values === []) {
-            return $this->addWhereRaw($boolean, $inOp === 'IN' ? '1 = 0' : '1 = 1', []);
+            return $this->withState($this->state->withAddedWhere(
+                $boolean,
+                $inOp === 'IN' ? '1 = 0' : '1 = 1',
+            ));
         }
 
         $placeholders = implode(', ', array_fill(0, count($values), '?'));
 
-        $clone = clone $this;
-        $clone->wheres[] = ['boolean' => $boolean, 'sql' => $this->quoteIdentifier($column) . ' ' . $inOp . ' (' . $placeholders . ')'];
-        foreach ($values as $v) {
-            $clone->whereBindings[] = $v;
-        }
-
-        return $clone;
+        return $this->withState($this->state->withAddedWhere(
+            $boolean,
+            $this->quoteQualified($column) . ' ' . $inOp . ' (' . $placeholders . ')',
+            array_values($values),
+        ));
     }
 
     private function addWhereBetween(string $boolean, string $column, string $betweenOp, mixed $min, mixed $max): static
     {
-        $this->assertIdentifier($column);
+        $this->validator->assertQualified($column);
 
-        $clone = clone $this;
-        $clone->wheres[] = ['boolean' => $boolean, 'sql' => $this->quoteIdentifier($column) . ' ' . $betweenOp . ' ? AND ?'];
-        $clone->whereBindings[] = $min;
-        $clone->whereBindings[] = $max;
-
-        return $clone;
+        return $this->withState($this->state->withAddedWhere(
+            $boolean,
+            $this->quoteQualified($column) . ' ' . $betweenOp . ' ? AND ?',
+            [$min, $max],
+        ));
     }
 
-    /**
-     * @param array<mixed> $bindings
-     */
-    private function addWhereRaw(string $boolean, string $sql, array $bindings): static
-    {
-        $clone = clone $this;
-        $clone->wheres[] = ['boolean' => $boolean, 'sql' => $sql];
-        foreach ($bindings as $b) {
-            $clone->whereBindings[] = $b;
-        }
-
-        return $clone;
-    }
+    // ------------------------------------------------------------------
+    // GROUP BY / HAVING
+    // ------------------------------------------------------------------
 
     public function groupBy(string ...$columns): static
     {
         foreach ($columns as $col) {
-            $this->assertIdentifier($col);
+            $this->validator->assertQualified($col);
         }
 
-        $clone = clone $this;
-        foreach ($columns as $col) {
-            $clone->groups[] = $this->quoteIdentifier($col);
-        }
-
-        return $clone;
+        return $this->withState($this->state->withAddedGroups(
+            array_values(array_map($this->quoteQualified(...), $columns)),
+        ));
     }
 
     public function groupByRaw(string $expression): static
     {
-        $clone = clone $this;
-        $clone->groups[] = $expression;
-
-        return $clone;
+        return $this->withState($this->state->withAddedGroups([$expression]));
     }
 
     public function having(string $column, string $operator, mixed $value): static
@@ -378,56 +320,46 @@ final class QueryBuilder
      */
     public function havingRaw(string $sql, array $bindings = []): static
     {
-        $clone = clone $this;
-        $clone->havings[] = ['boolean' => 'AND', 'sql' => $sql];
-        foreach ($bindings as $b) {
-            $clone->havingBindings[] = $b;
-        }
-
-        return $clone;
+        return $this->withState($this->state->withAddedHaving('AND', $sql, array_values($bindings)));
     }
 
     private function addHaving(string $boolean, string $column, string $operator, mixed $value): static
     {
-        $this->assertIdentifier($column);
-        $operator = strtoupper($operator);
-
-        if (!in_array($operator, self::WHERE_OPERATORS, true)) {
-            throw new \InvalidArgumentException('Opérateur HAVING non autorisé : ' . substr($operator, 0, 32));
-        }
+        $this->validator->assertQualified($column);
+        $op = SqlOperator::forHaving($operator);
 
         if ($value === null) {
-            throw new \InvalidArgumentException("having('$column', '$operator', null) ne correspond jamais en SQL — utiliser havingRaw() avec IS NULL/IS NOT NULL.");
+            throw new \InvalidArgumentException("having('$column', '$op->value', null) ne correspond jamais en SQL — utiliser havingRaw() avec IS NULL/IS NOT NULL.");
         }
 
-        $clone = clone $this;
-        $clone->havings[] = ['boolean' => $boolean, 'sql' => $this->quoteIdentifier($column) . ' ' . $operator . ' ?'];
-        $clone->havingBindings[] = $value;
-
-        return $clone;
+        return $this->withState($this->state->withAddedHaving(
+            $boolean,
+            $this->quoteQualified($column) . ' ' . $op->value . ' ?',
+            [$value],
+        ));
     }
+
+    // ------------------------------------------------------------------
+    // ORDER / LIMIT / OFFSET
+    // ------------------------------------------------------------------
 
     public function orderBy(string $column, string $direction = 'ASC'): static
     {
-        $this->assertIdentifier($column);
+        $this->validator->assertQualified($column);
 
         $direction = strtoupper($direction);
         if ($direction !== 'ASC' && $direction !== 'DESC') {
             throw new \InvalidArgumentException('orderBy() direction doit être ASC ou DESC, reçu : ' . substr($direction, 0, 16));
         }
 
-        $clone = clone $this;
-        $clone->orders[] = $this->quoteIdentifier($column) . ' ' . $direction;
-
-        return $clone;
+        return $this->withState($this->state->withAddedOrder(
+            $this->quoteQualified($column) . ' ' . $direction,
+        ));
     }
 
     public function orderByRaw(string $expression): static
     {
-        $clone = clone $this;
-        $clone->orders[] = $expression;
-
-        return $clone;
+        return $this->withState($this->state->withAddedOrder($expression));
     }
 
     public function limit(int $limit): static
@@ -436,10 +368,7 @@ final class QueryBuilder
             throw new \InvalidArgumentException('limit() ne peut pas recevoir une valeur négative.');
         }
 
-        $clone = clone $this;
-        $clone->limit = $limit;
-
-        return $clone;
+        return $this->withState($this->state->withLimit($limit));
     }
 
     public function offset(int $offset): static
@@ -448,25 +377,26 @@ final class QueryBuilder
             throw new \InvalidArgumentException('offset() ne peut pas recevoir une valeur négative.');
         }
 
-        $clone = clone $this;
-        $clone->offset = $offset;
-
-        return $clone;
+        return $this->withState($this->state->withOffset($offset));
     }
+
+    // ------------------------------------------------------------------
+    // Lecture
+    // ------------------------------------------------------------------
 
     /**
      * @return array<string, mixed>|null
      */
     public function find(): ?array
     {
-        if ($this->limit === 0) {
+        // Court-circuit : limit(0) n'attend explicitement aucune ligne, inutile d'aller jusqu'à la base.
+        if ($this->state->limit === 0) {
             return null;
         }
 
-        $stmt = $this->execute($this->toSql(forceLimit: 1), $this->selectBindings());
-        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        $query = $this->compiler->compileSelect($this->state, forceLimit: 1);
 
-        return is_array($row) ? self::narrowAssoc($row) : null;
+        return $this->executor->fetchOne($query->sql, $query->bindings);
     }
 
     /**
@@ -474,70 +404,34 @@ final class QueryBuilder
      */
     public function findAll(): array
     {
-        $rows = $this->execute($this->toSql(), $this->selectBindings())->fetchAll(\PDO::FETCH_ASSOC);
-        $result = [];
+        $query = $this->compiler->compileSelect($this->state);
 
-        foreach ($rows as $row) {
-            if (is_array($row)) {
-                $result[] = self::narrowAssoc($row);
-            }
-        }
-
-        return $result;
-    }
-
-    /**
-     * @param array<array-key, mixed> $row
-     *
-     * @return array<string, mixed>
-     */
-    private static function narrowAssoc(array $row): array
-    {
-        $result = [];
-        foreach ($row as $key => $value) {
-            $result[(string) $key] = $value;
-        }
-
-        return $result;
+        return $this->executor->fetchAll($query->sql, $query->bindings);
     }
 
     public function count(): int
     {
-        if ($this->groups === [] && $this->havings === []) {
-            $sql = 'SELECT COUNT(*) FROM ' . $this->quoteIdentifier($this->table)
-                . $this->buildJoins()
-                . $this->buildWheres();
+        $query = $this->compiler->compileCount($this->state);
+        $value = $this->executor->fetchValue($query->sql, $query->bindings);
 
-            return (int) $this->execute($sql, $this->selectBindings())->fetchColumn();
-        }
-
-        $inner = 'SELECT 1 FROM ' . $this->quoteIdentifier($this->table)
-            . $this->buildJoins()
-            . $this->buildWheres()
-            . $this->buildGroups()
-            . $this->buildHavings();
-
-        return (int) $this->execute(
-            'SELECT COUNT(*) FROM (' . $inner . ') AS _count_sub',
-            $this->selectBindings(),
-        )->fetchColumn();
+        return is_numeric($value) ? (int) $value : 0;
     }
 
     public function exists(): bool
     {
-        if ($this->limit === 0) {
+        // Cf. find() : limit(0) garantit "aucune ligne", inutile de prouver l'existence.
+        if ($this->state->limit === 0) {
             return false;
         }
 
-        $sql = 'SELECT 1 FROM ' . $this->quoteIdentifier($this->table)
-            . $this->buildJoins()
-            . $this->buildWheres()
-            . $this->buildGroups()
-            . $this->buildHavings()
-            . $this->adapter->limitOffset(1, $this->offset);
+        $query = $this->compiler->compileExists($this->state);
 
-        return $this->execute($sql, $this->selectBindings())->fetchColumn() !== false;
+        return $this->executor->fetchValue($query->sql, $query->bindings) !== false;
     }
+
+    // ------------------------------------------------------------------
+    // Écriture
+    // ------------------------------------------------------------------
 
     /**
      * @param array<string, mixed> $data
@@ -549,14 +443,11 @@ final class QueryBuilder
         }
 
         foreach (array_keys($data) as $col) {
-            $this->assertColumnName($col);
+            $this->validator->assertSimple($col);
         }
 
-        $cols = implode(', ', array_map(fn (string $c): string => $this->quote($c), array_keys($data)));
-        $places = implode(', ', array_fill(0, count($data), '?'));
-        $sql = 'INSERT INTO ' . $this->quoteIdentifier($this->table) . ' (' . $cols . ') VALUES (' . $places . ')';
-
-        $this->execute($sql, array_values($data));
+        $query = $this->compiler->compileInsert($this->state, $data);
+        $this->executor->execute($query->sql, $query->bindings);
 
         return true;
     }
@@ -570,65 +461,46 @@ final class QueryBuilder
             throw new \InvalidArgumentException('update() exige au moins une colonne.');
         }
 
-        if ($this->wheres === [] && !$allowEmptyWhere) {
+        if ($this->state->wheres === [] && !$allowEmptyWhere) {
             throw new \LogicException('update() sans WHERE écraserait toute la table — passer allowEmptyWhere: true pour confirmer.');
         }
 
         $this->assertDmlClausesSupported('update');
 
         foreach (array_keys($data) as $col) {
-            $this->assertColumnName($col);
+            $this->validator->assertSimple($col);
         }
 
-        $sets = implode(', ', array_map(
-            fn (string $c): string => $this->quote($c) . ' = ?',
-            array_keys($data),
-        ));
+        $query = $this->compiler->compileUpdate($this->state, $data);
 
-        $sql = 'UPDATE ' . $this->quoteIdentifier($this->table) . ' SET ' . $sets . $this->buildWheres();
-
-        return $this->execute(
-            $sql,
-            [...array_values($data), ...$this->whereBindings],
-        )->rowCount();
+        return $this->executor->execute($query->sql, $query->bindings);
     }
 
     public function delete(bool $allowEmptyWhere = false): int
     {
-        if ($this->wheres === [] && !$allowEmptyWhere) {
+        if ($this->state->wheres === [] && !$allowEmptyWhere) {
             throw new \LogicException('delete() sans WHERE viderait toute la table — passer allowEmptyWhere: true pour confirmer.');
         }
 
         $this->assertDmlClausesSupported('delete');
 
-        $sql = 'DELETE FROM ' . $this->quoteIdentifier($this->table) . $this->buildWheres();
+        $query = $this->compiler->compileDelete($this->state);
 
-        return $this->execute($sql, $this->whereBindings)->rowCount();
+        return $this->executor->execute($query->sql, $query->bindings);
     }
 
     public function lastInsertId(?string $sequence = null): ?string
     {
-        $id = $sequence === null ? $this->pdo->lastInsertId() : $this->pdo->lastInsertId($sequence);
-
-        return $id === false || $id === '' ? null : $id;
+        return $this->executor->lastInsertId($sequence);
     }
+
+    // ------------------------------------------------------------------
+    // Introspection
+    // ------------------------------------------------------------------
 
     public function toSql(?int $forceLimit = null): string
     {
-        $cols = $this->selects === [] ? '*' : implode(', ', $this->selects);
-
-        $sql = 'SELECT ' . $cols . ' FROM ' . $this->quoteIdentifier($this->table);
-        $sql .= $this->buildJoins();
-        $sql .= $this->buildWheres();
-        $sql .= $this->buildGroups();
-        $sql .= $this->buildHavings();
-        $sql .= $this->buildOrders();
-
-        $limit = $forceLimit ?? $this->limit;
-
-        $sql .= $this->adapter->limitOffset($limit, $this->offset);
-
-        return $sql;
+        return $this->compiler->compileSelect($this->state, $forceLimit)->sql;
     }
 
     /**
@@ -636,129 +508,32 @@ final class QueryBuilder
      */
     public function getBindings(): array
     {
-        return $this->selectBindings();
+        return $this->state->selectBindings();
     }
 
-    private function buildJoins(): string
+    // ------------------------------------------------------------------
+    // Internes
+    // ------------------------------------------------------------------
+
+    private function withState(QueryState $state): static
     {
-        return $this->joins !== [] ? ' ' . implode(' ', $this->joins) : '';
-    }
+        $clone = clone $this;
+        $clone->state = $state;
 
-    private function buildWheres(): string
-    {
-        return $this->buildClauseList($this->wheres, 'WHERE');
-    }
-
-    private function buildGroups(): string
-    {
-        return $this->groups !== [] ? ' GROUP BY ' . implode(', ', $this->groups) : '';
-    }
-
-    private function buildHavings(): string
-    {
-        return $this->buildClauseList($this->havings, 'HAVING');
-    }
-
-    /**
-     * @param list<array{boolean: string, sql: string}> $clauses
-     */
-    private function buildClauseList(array $clauses, string $keyword): string
-    {
-        if ($clauses === []) {
-            return '';
-        }
-
-        $parts = [];
-        foreach ($clauses as $i => $c) {
-            $parts[] = ($i === 0 ? '' : $c['boolean'] . ' ') . $c['sql'];
-        }
-
-        return ' ' . $keyword . ' ' . implode(' ', $parts);
-    }
-
-    private function buildOrders(): string
-    {
-        return $this->orders !== [] ? ' ORDER BY ' . implode(', ', $this->orders) : '';
-    }
-
-    /**
-     * @return list<mixed>
-     */
-    private function selectBindings(): array
-    {
-        return [...$this->whereBindings, ...$this->havingBindings];
+        return $clone;
     }
 
     private function assertDmlClausesSupported(string $method): void
     {
-        if (
-            $this->joins === []
-            && $this->groups === []
-            && $this->havings === []
-            && $this->orders === []
-            && $this->limit === null
-            && $this->offset === null
-        ) {
+        if ($this->state->isPlainConditional()) {
             return;
         }
 
         throw new \LogicException($method . '() ne supporte pas JOIN, GROUP BY, HAVING, ORDER BY, LIMIT ni OFFSET.');
     }
 
-    /**
-     * @param list<mixed> $bindings
-     */
-    private function execute(string $sql, array $bindings): \PDOStatement
+    private function quoteQualified(string $name): string
     {
-        $stmt = $this->pdo->prepare($sql);
-        if (!$stmt instanceof \PDOStatement) {
-            throw new \RuntimeException('Impossible de préparer la requête SQL.');
-        }
-
-        foreach ($bindings as $index => $value) {
-            $stmt->bindValue($index + 1, $value, $this->paramType($value));
-        }
-
-        if (!$stmt->execute()) {
-            throw new \RuntimeException('Impossible d’exécuter la requête SQL.');
-        }
-
-        return $stmt;
-    }
-
-    private function paramType(mixed $value): int
-    {
-        return match (true) {
-            $value === null => \PDO::PARAM_NULL,
-            is_bool($value) => \PDO::PARAM_BOOL,
-            is_int($value)  => \PDO::PARAM_INT,
-            default         => \PDO::PARAM_STR,
-        };
-    }
-
-    private function quote(string $name): string
-    {
-        return $this->adapter->quoteIdentifier($name);
-    }
-
-    private function quoteIdentifier(string $name): string
-    {
-        $parts = explode('.', $name);
-
-        return implode('.', array_map($this->quote(...), $parts));
-    }
-
-    private function assertIdentifier(string $name): void
-    {
-        if (preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*$/D', $name) !== 1) {
-            throw new \InvalidArgumentException('Nom de colonne/table invalide : ' . substr($name, 0, 64));
-        }
-    }
-
-    private function assertColumnName(int|string $name): void
-    {
-        if (!is_string($name) || preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/D', $name) !== 1) {
-            throw new \InvalidArgumentException('Nom de colonne invalide (non qualifié attendu) : ' . substr((string) $name, 0, 64));
-        }
+        return $this->compiler->quoteQualified($name);
     }
 }

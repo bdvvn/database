@@ -4,13 +4,64 @@ declare(strict_types=1);
 
 namespace Bdvvn\Database;
 
+use Bdvvn\Database\Adapter\PdoAdapterFactory;
+use Bdvvn\Database\Adapter\SqlAdapter;
+use Bdvvn\Database\Execution\Executor;
+use Bdvvn\Database\Execution\PdoExecutor;
+use Bdvvn\Database\Query\Compiler;
+use Bdvvn\Database\Query\IdentifierValidator;
+
+/**
+ * Point d'entrée du module : encapsule la connexion PDO, le dialecte et l'exécuteur,
+ * et fabrique des {@see QueryBuilder} prêts à l'emploi via {@see Connection::table()}.
+ *
+ * Les fabriques statiques (mysql/pgsql/sqlite/fromEnv) couvrent les cas usuels ;
+ * le constructeur reste utilisable pour brancher un PDO préconfiguré, un dialecte
+ * surchargé ou un {@see Executor} décoré (logging, retry, etc.).
+ */
 final class Connection
 {
-    private function __construct()
-    {
+    private readonly SqlAdapter $adapter;
+
+    private readonly Executor $executor;
+
+    private readonly Compiler $compiler;
+
+    private readonly IdentifierValidator $validator;
+
+    public function __construct(
+        private readonly \PDO $pdo,
+        ?SqlAdapter $adapter = null,
+        ?Executor $executor = null,
+        ?Compiler $compiler = null,
+        ?IdentifierValidator $validator = null,
+    ) {
+        $this->adapter = $adapter ?? PdoAdapterFactory::fromPdo($pdo);
+        $this->executor = $executor ?? new PdoExecutor($pdo);
+        $this->compiler = $compiler ?? new Compiler($this->adapter);
+        $this->validator = $validator ?? new IdentifierValidator();
     }
 
-    public static function fromEnv(): \PDO
+    public function table(string $name): QueryBuilder
+    {
+        return new QueryBuilder($this->executor, $this->compiler, $this->validator, $name);
+    }
+
+    public function pdo(): \PDO
+    {
+        return $this->pdo;
+    }
+
+    public function adapter(): SqlAdapter
+    {
+        return $this->adapter;
+    }
+
+    // ------------------------------------------------------------------
+    // Fabriques statiques
+    // ------------------------------------------------------------------
+
+    public static function fromEnv(): self
     {
         $driver = strtolower(trim(self::envString('DB_DRIVER', self::envString('DB_CONNECTION', 'mysql'))));
 
@@ -40,12 +91,12 @@ final class Connection
         string $dbname,
         string $user,
         string $password,
-    ): \PDO {
+    ): self {
         self::assertPort($port);
 
         $dsn = "mysql:host=$host;port=$port;dbname=$dbname;charset=utf8mb4";
 
-        return new \PDO($dsn, $user, $password, self::baseOptions());
+        return new self(new \PDO($dsn, $user, $password, self::baseOptions()));
     }
 
     public static function mariadb(
@@ -54,7 +105,7 @@ final class Connection
         string $dbname,
         string $user,
         string $password,
-    ): \PDO {
+    ): self {
         return self::mysql($host, $port, $dbname, $user, $password);
     }
 
@@ -64,12 +115,12 @@ final class Connection
         string $dbname,
         string $user,
         string $password,
-    ): \PDO {
+    ): self {
         self::assertPort($port);
 
         $dsn = "pgsql:host=$host;port=$port;dbname=$dbname";
 
-        return new \PDO($dsn, $user, $password, self::baseOptions());
+        return new self(new \PDO($dsn, $user, $password, self::baseOptions()));
     }
 
     public static function pgsql(
@@ -78,11 +129,11 @@ final class Connection
         string $dbname,
         string $user,
         string $password,
-    ): \PDO {
+    ): self {
         return self::postgresql($host, $port, $dbname, $user, $password);
     }
 
-    public static function sqlite(string $path): \PDO
+    public static function sqlite(string $path): self
     {
         $pdo = new \PDO('sqlite:' . $path, options: self::sqliteOptions());
 
@@ -90,7 +141,7 @@ final class Connection
 
         $pdo->exec('PRAGMA journal_mode = WAL');
 
-        return $pdo;
+        return new self($pdo);
     }
 
     /**

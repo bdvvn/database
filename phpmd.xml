@@ -28,6 +28,10 @@
         <exclude name="TooManyPublicMethods"/>
         <exclude name="ExcessiveClassComplexity"/>
         <exclude name="ExcessiveClassLength"/>
+        <!-- QueryState est un DTO immuable agrégeant les fragments d'une
+             requête (table + 8 listes + limit + offset). Les 11 paramètres
+             sont voulus ; la revue de code couvre les autres cas. -->
+        <exclude name="ExcessiveParameterList"/>
     </rule>
     <rule ref="rulesets/codesize.xml/TooManyMethods">
         <properties>
