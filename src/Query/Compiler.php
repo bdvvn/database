@@ -23,7 +23,7 @@ final readonly class Compiler
     {
         $cols = $state->selects === [] ? '*' : implode(', ', $state->selects);
 
-        $sql = 'SELECT ' . $cols . ' FROM ' . $this->quoteQualified($state->table)
+        $sql = 'SELECT ' . $cols . ' FROM ' . $this->fromClause($state)
             . $this->buildJoins($state)
             . $this->buildWheres($state)
             . $this->buildGroups($state)
@@ -37,14 +37,14 @@ final readonly class Compiler
     public function compileCount(QueryState $state): CompiledQuery
     {
         if ($state->groups === [] && $state->havings === []) {
-            $sql = 'SELECT COUNT(*) FROM ' . $this->quoteQualified($state->table)
+            $sql = 'SELECT COUNT(*) FROM ' . $this->fromClause($state)
                 . $this->buildJoins($state)
                 . $this->buildWheres($state);
 
             return new CompiledQuery($sql, $state->selectBindings());
         }
 
-        $inner = 'SELECT 1 FROM ' . $this->quoteQualified($state->table)
+        $inner = 'SELECT 1 FROM ' . $this->fromClause($state)
             . $this->buildJoins($state)
             . $this->buildWheres($state)
             . $this->buildGroups($state)
@@ -58,7 +58,7 @@ final readonly class Compiler
 
     public function compileExists(QueryState $state): CompiledQuery
     {
-        $sql = 'SELECT 1 FROM ' . $this->quoteQualified($state->table)
+        $sql = 'SELECT 1 FROM ' . $this->fromClause($state)
             . $this->buildJoins($state)
             . $this->buildWheres($state)
             . $this->buildGroups($state)
@@ -121,6 +121,20 @@ final readonly class Compiler
         $parts = explode('.', $name);
 
         return implode('.', array_map($this->adapter->quoteIdentifier(...), $parts));
+    }
+
+    /**
+     * Cible du FROM : table quotée, suivie de « AS alias » si un alias est défini.
+     */
+    private function fromClause(QueryState $state): string
+    {
+        $from = $this->quoteQualified($state->table);
+
+        if ($state->alias !== null) {
+            $from .= ' AS ' . $this->adapter->quoteIdentifier($state->alias);
+        }
+
+        return $from;
     }
 
     private function buildJoins(QueryState $state): string

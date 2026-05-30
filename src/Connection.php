@@ -10,10 +10,11 @@ use Bdvvn\Database\Execution\Executor;
 use Bdvvn\Database\Execution\PdoExecutor;
 use Bdvvn\Database\Query\Compiler;
 use Bdvvn\Database\Query\IdentifierValidator;
+use Bdvvn\Env\Env;
 
 /**
  * Point d'entrée du module : encapsule la connexion PDO, le dialecte et l'exécuteur,
- * et fabrique des {@see QueryBuilder} prêts à l'emploi via {@see Connection::table()}.
+ * et fabrique des {@see QueryBuilder} prêts à l'emploi via {@see Connection::from()}.
  *
  * Les fabriques statiques (mysql/pgsql/sqlite/fromEnv) couvrent les cas usuels ;
  * le constructeur reste utilisable pour brancher un PDO préconfiguré, un dialecte
@@ -42,9 +43,14 @@ final class Connection
         $this->validator = $validator ?? new IdentifierValidator();
     }
 
-    public function table(string $name): QueryBuilder
+    /**
+     * Démarre une requête sur une table, avec un alias optionnel (ex. from('articles', 'a')).
+     *
+     * L'alias n'est utilisable qu'en lecture ; UPDATE/DELETE le refusent (cf. {@see QueryBuilder}).
+     */
+    public function from(string $name, ?string $alias = null): QueryBuilder
     {
-        return new QueryBuilder($this->executor, $this->compiler, $this->validator, $name);
+        return new QueryBuilder($this->executor, $this->compiler, $this->validator, $name, $alias);
     }
 
     public function pdo(): \PDO
@@ -61,25 +67,34 @@ final class Connection
     // Fabriques statiques
     // ------------------------------------------------------------------
 
-    public static function fromEnv(): self
+    /**
+     * Construit une connexion à partir des variables d'environnement, lues exclusivement
+     * via {@see Env}.
+     *
+     * On peut injecter une instance d'{@see Env} déjà configurée (typiquement après
+     * `$env->load('.env')`) ; à défaut une instance lisant l'environnement courant est créée.
+     */
+    public static function fromEnv(?Env $env = null): self
     {
-        $driver = strtolower(trim(self::envString('DB_DRIVER', self::envString('DB_CONNECTION', 'mysql'))));
+        $env ??= new Env();
+
+        $driver = strtolower(trim($env->string('DB_DRIVER', $env->string('DB_CONNECTION', 'mysql'))));
 
         return match ($driver) {
-            'sqlite' => self::sqlite(self::sqlitePath()),
+            'sqlite' => self::sqlite(self::sqlitePath($env)),
             'pgsql', 'postgres', 'postgresql' => self::postgresql(
-                self::envString('DB_HOST', '127.0.0.1'),
-                self::port(5432),
-                self::databaseName(),
-                self::envString('DB_USER'),
-                self::envString('DB_PASSWORD'),
+                $env->string('DB_HOST', '127.0.0.1'),
+                $env->int('DB_PORT', 5432),
+                self::databaseName($env),
+                $env->string('DB_USER'),
+                $env->string('DB_PASSWORD'),
             ),
             'mysql', 'mariadb' => self::mysql(
-                self::envString('DB_HOST', '127.0.0.1'),
-                self::port(3306),
-                self::databaseName(),
-                self::envString('DB_USER'),
-                self::envString('DB_PASSWORD'),
+                $env->string('DB_HOST', '127.0.0.1'),
+                $env->int('DB_PORT', 3306),
+                self::databaseName($env),
+                $env->string('DB_USER'),
+                $env->string('DB_PASSWORD'),
             ),
             default => throw new \InvalidArgumentException('Driver DB non supporté : ' . substr($driver, 0, 32)),
         };
@@ -165,14 +180,14 @@ final class Connection
         ];
     }
 
-    private static function databaseName(): string
+    private static function databaseName(Env $env): string
     {
-        $name = self::envString('DB_NAME');
+        $name = $env->string('DB_NAME');
         if ($name !== '') {
             return $name;
         }
 
-        $name = self::envString('DB_DATABASE');
+        $name = $env->string('DB_DATABASE');
         if ($name !== '') {
             return $name;
         }
@@ -180,40 +195,19 @@ final class Connection
         throw new \InvalidArgumentException('DB_NAME ou DB_DATABASE doit être défini.');
     }
 
-    private static function sqlitePath(): string
+    private static function sqlitePath(Env $env): string
     {
-        $path = self::envString('DB_PATH');
+        $path = $env->string('DB_PATH');
         if ($path !== '') {
             return $path;
         }
 
-        $path = self::envString('DB_DATABASE');
+        $path = $env->string('DB_DATABASE');
         if ($path !== '') {
             return $path;
         }
 
-        return self::envString('DB_NAME', ':memory:');
-    }
-
-    private static function port(int $default): int
-    {
-        $value = self::envGet('DB_PORT');
-        if ($value === null || trim($value) === '') {
-            return $default;
-        }
-
-        $port = filter_var(trim($value), \FILTER_VALIDATE_INT, [
-            'options' => [
-                'min_range' => 1,
-                'max_range' => 65_535,
-            ],
-        ]);
-
-        if (!is_int($port)) {
-            throw new \InvalidArgumentException('DB_PORT doit être un entier entre 1 et 65535.');
-        }
-
-        return $port;
+        return $env->string('DB_NAME', ':memory:');
     }
 
     private static function assertPort(int $port): void
@@ -221,23 +215,5 @@ final class Connection
         if ($port < 1 || $port > 65_535) {
             throw new \InvalidArgumentException('Le port DB doit être compris entre 1 et 65535.');
         }
-    }
-
-    private static function envString(string $key, string $default = ''): string
-    {
-        $value = self::envGet($key);
-
-        return ($value === null || $value === '') ? $default : $value;
-    }
-
-    private static function envGet(string $key): ?string
-    {
-        if (array_key_exists($key, $_ENV) && is_scalar($_ENV[$key])) {
-            return (string) $_ENV[$key];
-        }
-
-        $value = getenv($key);
-
-        return $value === false ? null : $value;
     }
 }

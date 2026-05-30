@@ -27,6 +27,18 @@ final class IdentifierValidator
     }
 
     /**
+     * Variante liste de {@see self::assertQualified()} : valide chaque identifiant fourni.
+     *
+     * @param array<string> $names
+     */
+    public function assertAllQualified(array $names): void
+    {
+        foreach ($names as $name) {
+            $this->assertQualified($name);
+        }
+    }
+
+    /**
      * Refuse les identifiants qualifiés (ex. cas des colonnes d'un INSERT).
      */
     public function assertSimple(int|string $name): void

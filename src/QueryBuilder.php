@@ -18,7 +18,7 @@ use Bdvvn\Database\Query\SqlOperator;
  *  - construction incrémentale d'un {@see QueryState} via le pattern clone-on-modify ;
  *  - orchestration : appel au {@see Compiler} puis à l'{@see Executor}.
  *
- * Construit normalement via {@see Connection::table()} ; le constructeur reste public
+ * Construit normalement via {@see Connection::from()} ; le constructeur reste public
  * pour autoriser l'injection de doubles en test.
  */
 final class QueryBuilder
@@ -30,10 +30,15 @@ final class QueryBuilder
         private readonly Compiler $compiler,
         private readonly IdentifierValidator $validator,
         string $table,
+        ?string $alias = null,
     ) {
         $this->validator->assertQualified($table);
 
-        $this->state = new QueryState($table);
+        if ($alias !== null) {
+            $this->validator->assertSimple($alias);
+        }
+
+        $this->state = new QueryState($table, $alias);
     }
 
     // ------------------------------------------------------------------
@@ -42,9 +47,7 @@ final class QueryBuilder
 
     public function select(string ...$columns): static
     {
-        foreach ($columns as $col) {
-            $this->validator->assertQualified($col);
-        }
+        $this->validator->assertAllQualified($columns);
 
         return $this->withState($this->state->withSelects(
             array_values(array_map($this->quoteQualified(...), $columns)),
@@ -58,9 +61,7 @@ final class QueryBuilder
 
     public function addSelect(string ...$columns): static
     {
-        foreach ($columns as $col) {
-            $this->validator->assertQualified($col);
-        }
+        $this->validator->assertAllQualified($columns);
 
         return $this->withState($this->state->withAddedSelects(
             array_values(array_map($this->quoteQualified(...), $columns)),
@@ -291,9 +292,7 @@ final class QueryBuilder
 
     public function groupBy(string ...$columns): static
     {
-        foreach ($columns as $col) {
-            $this->validator->assertQualified($col);
-        }
+        $this->validator->assertAllQualified($columns);
 
         return $this->withState($this->state->withAddedGroups(
             array_values(array_map($this->quoteQualified(...), $columns)),
@@ -525,6 +524,10 @@ final class QueryBuilder
 
     private function assertDmlClausesSupported(string $method): void
     {
+        if ($this->state->alias !== null) {
+            throw new \LogicException($method . '() ne supporte pas les alias de table — utiliser from() sans alias pour un UPDATE/DELETE.');
+        }
+
         if ($this->state->isPlainConditional()) {
             return;
         }

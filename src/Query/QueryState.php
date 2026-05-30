@@ -24,6 +24,7 @@ final readonly class QueryState
      */
     public function __construct(
         public string $table,
+        public ?string $alias = null,
         public array $selects = [],
         public array $joins = [],
         public array $wheres = [],
@@ -43,7 +44,7 @@ final readonly class QueryState
     public function withSelects(array $selects): self
     {
         return new self(
-            $this->table, $selects, $this->joins, $this->wheres, $this->whereBindings,
+            $this->table, $this->alias, $selects, $this->joins, $this->wheres, $this->whereBindings,
             $this->groups, $this->havings, $this->havingBindings, $this->orders,
             $this->limit, $this->offset,
         );
@@ -60,7 +61,7 @@ final readonly class QueryState
     public function withAddedJoin(string $joinSql): self
     {
         return new self(
-            $this->table, $this->selects, [...$this->joins, $joinSql],
+            $this->table, $this->alias, $this->selects, [...$this->joins, $joinSql],
             $this->wheres, $this->whereBindings,
             $this->groups, $this->havings, $this->havingBindings, $this->orders,
             $this->limit, $this->offset,
@@ -73,7 +74,7 @@ final readonly class QueryState
     public function withAddedWhere(string $boolean, string $sql, array $bindings = []): self
     {
         return new self(
-            $this->table, $this->selects, $this->joins,
+            $this->table, $this->alias, $this->selects, $this->joins,
             [...$this->wheres, ['boolean' => $boolean, 'sql' => $sql]],
             [...$this->whereBindings, ...$bindings],
             $this->groups, $this->havings, $this->havingBindings, $this->orders,
@@ -87,7 +88,7 @@ final readonly class QueryState
     public function withAddedGroups(array $groups): self
     {
         return new self(
-            $this->table, $this->selects, $this->joins, $this->wheres, $this->whereBindings,
+            $this->table, $this->alias, $this->selects, $this->joins, $this->wheres, $this->whereBindings,
             [...$this->groups, ...$groups],
             $this->havings, $this->havingBindings, $this->orders,
             $this->limit, $this->offset,
@@ -100,7 +101,7 @@ final readonly class QueryState
     public function withAddedHaving(string $boolean, string $sql, array $bindings = []): self
     {
         return new self(
-            $this->table, $this->selects, $this->joins, $this->wheres, $this->whereBindings,
+            $this->table, $this->alias, $this->selects, $this->joins, $this->wheres, $this->whereBindings,
             $this->groups,
             [...$this->havings, ['boolean' => $boolean, 'sql' => $sql]],
             [...$this->havingBindings, ...$bindings],
@@ -111,7 +112,7 @@ final readonly class QueryState
     public function withAddedOrder(string $order): self
     {
         return new self(
-            $this->table, $this->selects, $this->joins, $this->wheres, $this->whereBindings,
+            $this->table, $this->alias, $this->selects, $this->joins, $this->wheres, $this->whereBindings,
             $this->groups, $this->havings, $this->havingBindings,
             [...$this->orders, $order],
             $this->limit, $this->offset,
@@ -121,7 +122,7 @@ final readonly class QueryState
     public function withLimit(?int $limit): self
     {
         return new self(
-            $this->table, $this->selects, $this->joins, $this->wheres, $this->whereBindings,
+            $this->table, $this->alias, $this->selects, $this->joins, $this->wheres, $this->whereBindings,
             $this->groups, $this->havings, $this->havingBindings, $this->orders,
             $limit, $this->offset,
         );
@@ -130,7 +131,7 @@ final readonly class QueryState
     public function withOffset(?int $offset): self
     {
         return new self(
-            $this->table, $this->selects, $this->joins, $this->wheres, $this->whereBindings,
+            $this->table, $this->alias, $this->selects, $this->joins, $this->wheres, $this->whereBindings,
             $this->groups, $this->havings, $this->havingBindings, $this->orders,
             $this->limit, $offset,
         );
